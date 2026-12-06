@@ -36,9 +36,9 @@ probabilistic-cloud-load-balancing/
 ├── tests/
 │   └── test_simulation.py
 └── results/
-    ├── raw_results.csv (trial_results.csv)
-    ├── summary_results.csv (results.csv)
-    ├── analytical_results.csv (theoretical_baselines.csv)
+    ├── raw_results.csv
+    ├── summary_results.csv
+    ├── analytical_results.csv
     ├── comparison_results.csv
     ├── latex_tables.tex
     ├── maximum_load.png
@@ -93,10 +93,10 @@ The run prints a compact summary and creates or replaces the following files in 
 
 | File | Contents |
 |---|---|
-| `summary_results.csv` (`results.csv`) | Mean and sample standard deviation of each metric across trials, grouped by experiment and algorithm. |
-| `raw_results.csv` (`trial_results.csv`) | One row per algorithm, configuration, and individual trial. |
+| `summary_results.csv` | Mean and sample standard deviation of each metric across trials, grouped by experiment and algorithm. |
+| `raw_results.csv` | One row per algorithm, configuration, and individual trial. |
 | `comparison_results.csv` | One row per configuration, with both algorithms side by side and maximum-load improvement percentage already calculated. |
-| `analytical_results.csv` (`theoretical_baselines.csv`) | Random-assignment exact binomial overload probability/expected overload %, theoretical variance/SD, Chernoff + union bounds, and simulated-vs-theoretical overload comparison. |
+| `analytical_results.csv` | Random-assignment exact binomial overload probability/expected overload %, theoretical variance/SD, Chernoff + union bounds, and simulated-vs-theoretical overload comparison. |
 | `latex_tables.tex` | Ready-to-paste LaTeX table environments containing means and between-trial sample standard deviations. |
 | `maximum_load.png` | Mean maximum server load, with error bars showing between-trial standard deviation. |
 | `load_distribution.png` | Histograms of server loads across trials for each configuration. |
@@ -138,7 +138,7 @@ E[L_i]=m/n=\lambda,
 \operatorname{Var}(L_i)=\lambda(1-1/n).
 \]
 
-`analytical_results.csv` (`theoretical_baselines.csv`) reports the exact Random Assignment individual-server overload probability `P(L_i >= T)` using a numerically stable binomial tail calculation, the expected overload percentage `100 * P(L_i >= T)`, and the simulated Random Assignment overload percentage for comparison. It also applies the Chernoff upper-tail inequality to the integer overload threshold and a union bound across all servers for `P(max_i L_i >= T)`. The union bound is capped at 1 because probabilities cannot exceed 1; for these configurations it is non-informative (>= 1) but mathematically valid.
+`analytical_results.csv` reports the exact Random Assignment individual-server overload probability `P(L_i >= T)` using a numerically stable binomial tail calculation, the expected overload percentage `100 * P(L_i >= T)`, and the simulated Random Assignment overload percentage for comparison. It also applies the Chernoff upper-tail inequality to the integer overload threshold and a union bound across all servers for `P(max_i L_i >= T)`. The union bound is capped at 1 because probabilities cannot exceed 1; for these configurations it is non-informative (>= 1) but mathematically valid.
 
 **Important:** these binomial/Chernoff calculations are for the independent one-choice/random-assignment model. They are not a theoretical bound for Power of Two Choices. The classical asymptotic maximum-load results commonly quoted for the two algorithms use the special setting `m=n`; the four experiments in this repository use `m=10n` or `m=100n`, so those asymptotic expressions should not be presented as exact predictions for these finite experiments.
 
@@ -154,7 +154,7 @@ The tests check load conservation, valid edge cases, metric calculations, input 
 
 1. Run `python simulation.py` from the project root.
 2. Open `results/latex_tables.tex`. It contains three ready-to-paste table environments with means and between-trial standard deviations. Paste them over the corresponding placeholder tables in the report. The maximum-load table includes the improvement percentage.
-3. The side-by-side values are also available in `results/comparison_results.csv`; use `results/summary_results.csv` (`results.csv`) for per-algorithm metrics and `results/analytical_results.csv` for theoretical Random Assignment checks.
+3. The side-by-side values are also available in `results/comparison_results.csv`; use `results/summary_results.csv` for per-algorithm metrics and `results/analytical_results.csv` for theoretical Random Assignment checks.
 4. Replace the placeholder figure boxes with the PNG files:
    - `maximum_load.png`
    - `load_distribution.png`

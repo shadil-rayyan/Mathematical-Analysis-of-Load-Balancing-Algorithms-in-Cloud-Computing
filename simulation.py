@@ -641,14 +641,10 @@ def main() -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     comparison = build_comparison_table(summary)
     analytical = theoretical_baselines(DEFAULT_CONFIGS, summary=summary)
-    # Required names + existing names for compatibility.
-    trial_df.to_csv(args.output_dir / "trial_results.csv", index=False)
     trial_df.to_csv(args.output_dir / "raw_results.csv", index=False)
-    summary.to_csv(args.output_dir / "results.csv", index=False)
     summary.to_csv(args.output_dir / "summary_results.csv", index=False)
     comparison.to_csv(args.output_dir / "comparison_results.csv", index=False)
     write_latex_tables(summary, args.output_dir / "latex_tables.tex")
-    analytical.to_csv(args.output_dir / "theoretical_baselines.csv", index=False)
     analytical.to_csv(args.output_dir / "analytical_results.csv", index=False)
     generate_plots(summary, DEFAULT_CONFIGS, load_samples, args.output_dir, analytical=analytical)
 

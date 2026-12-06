@@ -115,8 +115,10 @@ def collect_metrics(loads: Iterable[int], threshold: int) -> dict[str, float | i
 
     return {
         "max_load": int(load_array.max()),
-        "average_load": float(load_array.mean()),
-        # Population SD across servers within this individual trial.
+        # Mean server load within this trial (should equal m/n when total is conserved).
+        "mean_load": float(load_array.mean()),
+        # Population variance/SD across servers within this individual trial.
+        "within_trial_variance": float(load_array.var(ddof=0)),
         "load_std_dev": float(load_array.std(ddof=0)),
         "overloaded_servers": overloaded,
         "overload_percentage": 100.0 * overloaded / server_count,
@@ -126,6 +128,26 @@ def collect_metrics(loads: Iterable[int], threshold: int) -> dict[str, float | i
 def _trial_seed(base_seed: int, config_index: int, trial_index: int, algorithm_index: int) -> int:
     """Create deterministic, separate RNG seeds without using Python hash()."""
     return base_seed + config_index * 1_000_000 + trial_index * 10 + algorithm_index
+
+
+def binomial_sf_geq(threshold: int, jobs: int, probability: float) -> float:
+    """Return P(X >= threshold) for X~Binomial(jobs, probability), stably."""
+    if threshold <= 0:
+        return 1.0
+    if threshold > jobs:
+        return 0.0
+    q = 1.0 - probability
+    logs = []
+    for k in range(threshold, jobs + 1):
+        logs.append(
+            math.lgamma(jobs + 1)
+            - math.lgamma(k + 1)
+            - math.lgamma(jobs - k + 1)
+            + k * math.log(probability)
+            + (jobs - k) * math.log(q)
+        )
+    m = max(logs)
+    return float(math.exp(m + math.log(sum(math.exp(x - m) for x in logs))))
 
 
 def run_simulations(
@@ -207,30 +229,31 @@ def run_simulations(
     ]
     metric_columns = [
         "max_load",
+        "within_trial_variance",
         "load_std_dev",
         "overloaded_servers",
         "overload_percentage",
     ]
-    summary = (
+    grouped = (
         trial_df.groupby(group_columns, sort=False)[metric_columns]
         .agg(["mean", "std"])
         .reset_index()
     )
-    summary.columns = [
+    grouped.columns = [
         "_".join(str(part) for part in column if part).rstrip("_")
         if isinstance(column, tuple)
         else str(column)
-        for column in summary.columns
+        for column in grouped.columns
     ]
-    summary["trials"] = trials
-
-    # Make the output order predictable and the CSV easy to read.
-    summary = summary[
+    grouped["trials"] = trials
+    summary = pd.DataFrame(grouped)[
         group_columns
         + [
             "trials",
             "max_load_mean",
             "max_load_std",
+            "within_trial_variance_mean",
+            "within_trial_variance_std",
             "load_std_dev_mean",
             "load_std_dev_std",
             "overloaded_servers_mean",
@@ -239,7 +262,6 @@ def run_simulations(
             "overload_percentage_std",
         ]
     ]
-
     return trial_df, summary, load_samples
 
 
@@ -328,16 +350,47 @@ def _plot_overload(summary: pd.DataFrame, output_path: Path) -> None:
         )
         ax.bar(
             x + offset,
-            subset["overloaded_servers_mean"],
+            subset["overload_percentage_mean"],
             width,
-            yerr=subset["overloaded_servers_std"].fillna(0),
+            yerr=subset["overload_percentage_std"].fillna(0),
             capsize=4,
             label=algorithm,
         )
 
-    ax.set_title("Mean Number of Overloaded Servers Across Trials")
+    ax.set_title("Mean Overloaded-Server Percentage Across Trials")
     ax.set_xlabel("Workload configuration")
-    ax.set_ylabel("Overloaded servers (load >= threshold)")
+    ax.set_ylabel("Overloaded servers (%)")
+    ax.set_xticks(x, experiments)
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=200)
+    plt.close(fig)
+
+
+def _plot_analytical_vs_simulation(analytical: pd.DataFrame, output_path: Path) -> None:
+    experiments = list(analytical["experiment"].drop_duplicates())
+    x = np.arange(len(experiments), dtype=float)
+    width = 0.36
+
+    fig, ax = plt.subplots(figsize=(10, 6))
+    ax.bar(
+        x - width / 2,
+        analytical.set_index("experiment").reindex(experiments)["theoretical_expected_overload_percentage"],
+        width,
+        label="Theoretical (Random Assignment)",
+    )
+    ax.bar(
+        x + width / 2,
+        analytical.set_index("experiment").reindex(experiments)["simulated_random_overload_percentage_mean"],
+        width,
+        yerr=analytical.set_index("experiment").reindex(experiments)["simulated_random_overload_percentage_std"].fillna(0),
+        capsize=4,
+        label="Simulated Random Assignment",
+    )
+    ax.set_title("Random Assignment: Theoretical vs Simulated Overload Percentage")
+    ax.set_xlabel("Workload configuration")
+    ax.set_ylabel("Overloaded servers (%)")
     ax.set_xticks(x, experiments)
     ax.grid(axis="y", alpha=0.25)
     ax.legend()
@@ -351,12 +404,15 @@ def generate_plots(
     configs: Iterable[ExperimentConfig],
     load_samples: dict[tuple[str, str], list[int]],
     output_dir: Path,
+    analytical: pd.DataFrame | None = None,
 ) -> None:
-    """Generate the three figures referenced by the LaTeX report."""
+    """Generate figures referenced by the report."""
     output_dir.mkdir(parents=True, exist_ok=True)
     _plot_maximum_load(summary, output_dir / "maximum_load.png")
     _plot_load_distribution(configs, load_samples, output_dir / "load_distribution.png")
     _plot_overload(summary, output_dir / "overload_comparison.png")
+    if analytical is not None:
+        _plot_analytical_vs_simulation(analytical, output_dir / "analytical_vs_simulation.png")
 
 
 def build_comparison_table(summary: pd.DataFrame) -> pd.DataFrame:
@@ -371,6 +427,8 @@ def build_comparison_table(summary: pd.DataFrame) -> pd.DataFrame:
     metric_columns = [
         "max_load_mean",
         "max_load_std",
+        "within_trial_variance_mean",
+        "within_trial_variance_std",
         "load_std_dev_mean",
         "load_std_dev_std",
         "overloaded_servers_mean",
@@ -379,31 +437,31 @@ def build_comparison_table(summary: pd.DataFrame) -> pd.DataFrame:
         "overload_percentage_std",
     ]
 
-    random_rows = summary[summary["algorithm"] == ALGORITHMS[0]][keys + metric_columns]
-    two_choice_rows = summary[summary["algorithm"] == ALGORITHMS[1]][keys + metric_columns]
-    random_rows = random_rows.rename(
-        columns={column: f"random_{column}" for column in metric_columns}
-    )
-    two_choice_rows = two_choice_rows.rename(
-        columns={column: f"two_choices_{column}" for column in metric_columns}
-    )
-    comparison = random_rows.merge(two_choice_rows, on=keys, validate="one_to_one")
+    random_rows = summary.loc[summary["algorithm"] == ALGORITHMS[0], keys + metric_columns].copy()
+    two_choice_rows = summary.loc[summary["algorithm"] == ALGORITHMS[1], keys + metric_columns].copy()
+    random_rows.columns = keys + [f"random_{column}" for column in metric_columns]
+    two_choice_rows.columns = keys + [f"two_choices_{column}" for column in metric_columns]
+    comparison = pd.merge(random_rows, two_choice_rows, on=keys, validate="one_to_one")
 
-    random_max = comparison["random_max_load_mean"]
+    random_max = pd.to_numeric(comparison["random_max_load_mean"], errors="coerce").astype(float)
+    two_max = pd.to_numeric(comparison["two_choices_max_load_mean"], errors="coerce").astype(float)
     comparison["max_load_improvement_pct"] = np.where(
-        random_max > 0,
-        (random_max - comparison["two_choices_max_load_mean"]) / random_max * 100.0,
+        random_max.to_numpy() > 0,
+        (random_max.to_numpy() - two_max.to_numpy()) / random_max.to_numpy() * 100.0,
         0.0,
     )
-    return comparison
+    return pd.DataFrame(comparison)
 
 
-def theoretical_baselines(configs: Iterable[ExperimentConfig]) -> pd.DataFrame:
-    """Calculate one-choice binomial moments and Chernoff overload bounds.
+def theoretical_baselines(
+    configs: Iterable[ExperimentConfig],
+    summary: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Calculate one-choice binomial/Chernoff baselines for Random Assignment.
 
     For a fixed server under random assignment, L_i ~ Binomial(m, 1/n).
-    The union-bound column bounds P(max_i L_i >= threshold). This bound is
-    not a Power of Two Choices bound.
+    The exact overload probability is P(L_i >= T). The Chernoff/union bounds
+    apply to this one-choice model only, not to Power of Two Choices.
     """
     rows: list[dict[str, float | int | str]] = []
     for config in configs:
@@ -411,27 +469,41 @@ def theoretical_baselines(configs: Iterable[ExperimentConfig]) -> pd.DataFrame:
         variance = mean * (1.0 - 1.0 / config.servers)
         threshold = config.overload_threshold
         delta = threshold / mean - 1.0
+        individual_overload_probability = binomial_sf_geq(threshold, config.jobs, 1.0 / config.servers)
 
-        # P(L_i >= (1 + delta) * mean) <=
-        # (e^delta / (1 + delta)^(1 + delta))^mean.
+        # P(L_i >= (1 + delta) * mean) <= (e^delta / (1 + delta)^(1 + delta))^mean.
         log_single_bound = mean * (delta - (1.0 + delta) * math.log1p(delta))
-        single_server_bound = math.exp(log_single_bound) if log_single_bound > -745 else 0.0
-        union_bound = min(1.0, config.servers * single_server_bound)
+        chernoff_single_bound = math.exp(log_single_bound) if log_single_bound > -745 else 0.0
+        union_bound = min(1.0, config.servers * chernoff_single_bound)
 
-        rows.append(
-            {
-                "experiment": config.experiment,
-                "servers": config.servers,
-                "jobs": config.jobs,
-                "average_load": mean,
-                "binomial_variance_per_server": variance,
-                "binomial_std_dev_per_server": math.sqrt(variance),
-                "overload_threshold": threshold,
-                "chernoff_delta": delta,
-                "chernoff_single_server_upper_bound": single_server_bound,
-                "chernoff_max_load_union_upper_bound": union_bound,
-            }
-        )
+        theoretical_pct = 100.0 * individual_overload_probability
+        row: dict[str, float | int | str | bool] = {
+            "experiment": config.experiment,
+            "servers": config.servers,
+            "jobs": config.jobs,
+            "average_load": mean,
+            "theoretical_variance": variance,
+            "theoretical_std_dev": math.sqrt(variance),
+            "overload_threshold": threshold,
+            "individual_overload_probability": individual_overload_probability,
+            "theoretical_expected_overload_percentage": theoretical_pct,
+            "chernoff_delta": delta,
+            "chernoff_single_server_upper_bound": chernoff_single_bound,
+            "chernoff_max_load_union_upper_bound": union_bound,
+            "chernoff_union_bound_informative": union_bound < 1.0,
+        }
+        if summary is not None:
+            match = summary[
+                (summary["experiment"] == config.experiment)
+                & (summary["algorithm"] == ALGORITHMS[0])
+            ]
+            if not match.empty:
+                simulated = float(match.iloc[0]["overload_percentage_mean"])
+                simulated_std = float(match.iloc[0]["overload_percentage_std"])
+                row["simulated_random_overload_percentage_mean"] = simulated
+                row["simulated_random_overload_percentage_std"] = simulated_std
+                row["simulated_minus_theoretical_overload_percentage"] = simulated - theoretical_pct
+        rows.append(row)
     return pd.DataFrame(rows)
 
 
@@ -567,23 +639,25 @@ def main() -> None:
     )
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    comparison = build_comparison_table(summary)
+    analytical = theoretical_baselines(DEFAULT_CONFIGS, summary=summary)
+    # Required names + existing names for compatibility.
     trial_df.to_csv(args.output_dir / "trial_results.csv", index=False)
+    trial_df.to_csv(args.output_dir / "raw_results.csv", index=False)
     summary.to_csv(args.output_dir / "results.csv", index=False)
-    build_comparison_table(summary).to_csv(
-        args.output_dir / "comparison_results.csv", index=False
-    )
+    summary.to_csv(args.output_dir / "summary_results.csv", index=False)
+    comparison.to_csv(args.output_dir / "comparison_results.csv", index=False)
     write_latex_tables(summary, args.output_dir / "latex_tables.tex")
-    theoretical_baselines(DEFAULT_CONFIGS).to_csv(
-        args.output_dir / "theoretical_baselines.csv", index=False
-    )
-    generate_plots(summary, DEFAULT_CONFIGS, load_samples, args.output_dir)
+    analytical.to_csv(args.output_dir / "theoretical_baselines.csv", index=False)
+    analytical.to_csv(args.output_dir / "analytical_results.csv", index=False)
+    generate_plots(summary, DEFAULT_CONFIGS, load_samples, args.output_dir, analytical=analytical)
 
     print_summary(summary)
-    print(f"\nSaved summary CSV: {args.output_dir / 'results.csv'}")
+    print(f"\nSaved summary CSV: {args.output_dir / 'summary_results.csv'}")
+    print(f"Saved raw/trial CSV: {args.output_dir / 'raw_results.csv'}")
     print(f"Saved comparison CSV: {args.output_dir / 'comparison_results.csv'}")
     print(f"Saved LaTeX tables: {args.output_dir / 'latex_tables.tex'}")
-    print(f"Saved trial-level CSV: {args.output_dir / 'trial_results.csv'}")
-    print(f"Saved theoretical baselines: {args.output_dir / 'theoretical_baselines.csv'}")
+    print(f"Saved analytical CSV: {args.output_dir / 'analytical_results.csv'}")
     print(f"Saved plots in: {args.output_dir.resolve()}")
 
 

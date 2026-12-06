@@ -36,14 +36,15 @@ probabilistic-cloud-load-balancing/
 ├── tests/
 │   └── test_simulation.py
 └── results/
-    ├── results.csv
+    ├── raw_results.csv (trial_results.csv)
+    ├── summary_results.csv (results.csv)
+    ├── analytical_results.csv (theoretical_baselines.csv)
     ├── comparison_results.csv
     ├── latex_tables.tex
-    ├── trial_results.csv
-    ├── theoretical_baselines.csv
     ├── maximum_load.png
     ├── load_distribution.png
-    └── overload_comparison.png
+    ├── overload_comparison.png
+    └── analytical_vs_simulation.png
 ```
 
 ## 3. Setup
@@ -82,18 +83,25 @@ Optional settings:
 python simulation.py --trials 30 --seed 42 --output-dir results
 ```
 
+Exact reproducibility command used for the committed results:
+
+```bash
+python simulation.py --trials 30 --seed 42 --output-dir results
+```
+
 The run prints a compact summary and creates or replaces the following files in the output directory:
 
 | File | Contents |
 |---|---|
-| `results.csv` | Mean and sample standard deviation of each metric across trials, grouped by experiment and algorithm. |
+| `summary_results.csv` (`results.csv`) | Mean and sample standard deviation of each metric across trials, grouped by experiment and algorithm. |
+| `raw_results.csv` (`trial_results.csv`) | One row per algorithm, configuration, and individual trial. |
 | `comparison_results.csv` | One row per configuration, with both algorithms side by side and maximum-load improvement percentage already calculated. |
+| `analytical_results.csv` (`theoretical_baselines.csv`) | Random-assignment exact binomial overload probability/expected overload %, theoretical variance/SD, Chernoff + union bounds, and simulated-vs-theoretical overload comparison. |
 | `latex_tables.tex` | Ready-to-paste LaTeX table environments containing means and between-trial sample standard deviations. |
-| `trial_results.csv` | One row per algorithm, configuration, and individual trial. |
-| `theoretical_baselines.csv` | Expected load, binomial variance, and Chernoff upper bounds for random assignment. |
 | `maximum_load.png` | Mean maximum server load, with error bars showing between-trial standard deviation. |
 | `load_distribution.png` | Histograms of server loads across trials for each configuration. |
-| `overload_comparison.png` | Mean number of overloaded servers, with between-trial standard deviation. |
+| `overload_comparison.png` | Mean overload percentage, with error bars showing between-trial standard deviation. |
+| `analytical_vs_simulation.png` | Theoretical vs simulated Random Assignment overload percentage across all four experiments. |
 
 The simulation is deterministic for a fixed set of arguments. Independent seeds are derived from the base seed, configuration index, trial index, and algorithm index.
 
@@ -130,9 +138,9 @@ E[L_i]=m/n=\lambda,
 \operatorname{Var}(L_i)=\lambda(1-1/n).
 \]
 
-The `theoretical_baselines.csv` file applies the Chernoff upper-tail inequality to the integer overload threshold. It also applies a union bound across all servers to bound the probability that at least one server reaches the threshold. The bound is capped at 1 because probabilities cannot exceed 1.
+`analytical_results.csv` (`theoretical_baselines.csv`) reports the exact Random Assignment individual-server overload probability `P(L_i >= T)` using a numerically stable binomial tail calculation, the expected overload percentage `100 * P(L_i >= T)`, and the simulated Random Assignment overload percentage for comparison. It also applies the Chernoff upper-tail inequality to the integer overload threshold and a union bound across all servers for `P(max_i L_i >= T)`. The union bound is capped at 1 because probabilities cannot exceed 1; for these configurations it is non-informative (>= 1) but mathematically valid.
 
-**Important:** these Chernoff calculations are for the independent one-choice/random-assignment model. They are not a theoretical bound for Power of Two Choices. The classical asymptotic maximum-load results commonly quoted for the two algorithms use the special setting `m=n`; the four experiments in this repository use `m=10n` or `m=100n`, so those asymptotic expressions should not be presented as exact predictions for these finite experiments.
+**Important:** these binomial/Chernoff calculations are for the independent one-choice/random-assignment model. They are not a theoretical bound for Power of Two Choices. The classical asymptotic maximum-load results commonly quoted for the two algorithms use the special setting `m=n`; the four experiments in this repository use `m=10n` or `m=100n`, so those asymptotic expressions should not be presented as exact predictions for these finite experiments.
 
 ## 7. Run the tests
 
@@ -146,12 +154,13 @@ The tests check load conservation, valid edge cases, metric calculations, input 
 
 1. Run `python simulation.py` from the project root.
 2. Open `results/latex_tables.tex`. It contains three ready-to-paste table environments with means and between-trial standard deviations. Paste them over the corresponding placeholder tables in the report. The maximum-load table includes the improvement percentage.
-3. The side-by-side values are also available in `results/comparison_results.csv`; use `results/results.csv` for each algorithm's separate metrics.
-4. Replace the placeholder figure boxes with the PNG files. The LaTeX source already looks for these exact names:
+3. The side-by-side values are also available in `results/comparison_results.csv`; use `results/summary_results.csv` (`results.csv`) for per-algorithm metrics and `results/analytical_results.csv` for theoretical Random Assignment checks.
+4. Replace the placeholder figure boxes with the PNG files:
    - `maximum_load.png`
    - `load_distribution.png`
    - `overload_comparison.png`
-5. For consistent figure paths, copy the three PNG files from `results/` into the directory containing the `.tex` file, or update the `\includegraphics` paths to `results/<filename>`.
+   - `analytical_vs_simulation.png` (Random Assignment theory vs simulation)
+5. For consistent figure paths, copy the PNG files from `results/` into the directory containing the `.tex` file, or update the `\includegraphics` paths to `results/<filename>`.
 6. State the number of trials, base seed, and threshold definition in the report. Do not describe simulation output as a real cloud deployment measurement; it is evidence from this model and its assumptions.
 
 For the improvement percentage in the report, calculate it from the **mean** maximum loads:
@@ -163,6 +172,8 @@ I=\frac{\overline{L}_{\max,\,random}-\overline{L}_{\max,\,two}}{\overline{L}_{\m
 ## 9. Limitations
 
 This is a discrete-event allocation simulation, not a production cloud benchmark. It assumes identical servers, equal-sized jobs, immediate load visibility, no job completion, no network latency, and no server failures. The results should be interpreted within these assumptions.
+
+Operational trade-offs (not simulated): Random Assignment needs one server selection and no load comparison; Power of Two Choices needs two candidate selections and access to their load information. Stale load information can make the two-choice decision worse; unequal job sizes mean job count is not actual resource utilization; more accurate load information can add coordination/communication overhead.
 
 ## 10. Suggested GitHub workflow
 
